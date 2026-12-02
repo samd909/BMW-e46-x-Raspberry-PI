@@ -1,0 +1,57 @@
+# BMW E46 × Raspberry Pi dashboard
+
+PyQt6-dashboard (1024×600) voor een BMW E46 met N46B20A / Bosch MEV9:
+live motordata via OBD/K-line en auto-bediening via de K-Bus.
+Roadmap: zie `PLAN_MEDIA_NAVIGATIE.md`.
+
+## Starten
+
+```bash
+pip install -r requirements.txt
+python main.py --demo          # nepdata, geen hardware nodig
+python main.py                 # echte poorten uit config.toml
+python main.py --port COM3 --obd-port COM4   # bv. op Windows
+```
+
+- Op een scherm van 1024×600 of kleiner start de app fullscreen, anders in een venster.
+- Zonder hardware crasht niets: motordata toont `--` en de fout verschijnt in SETTINGS → LOG.
+- **Live K-Bus TX staat standaard uit.** Zonder dat vinkje worden commando's alleen als `DEMO`-frame gelogd.
+
+## Indeling
+
+```
+main.py              korte starter
+config.toml          poorten, baud, schermgrootte, demo
+bmw/app.py           entrypoint
+bmw/config.py        config laden (toml + command-line)
+bmw/ui/              thema, widgets, hoofdvenster
+bmw/bus/kbus.py      K-Bus (framing, verzenden)
+bmw/obd/mev9.py      MEV9 reader; mock.py = nepdata
+scripts/             init_cables.sh (udev: /dev/bmw-ibus, /dev/bmw-obd)
+```
+
+## Raspberry Pi
+
+`sudo bash scripts/init_cables.sh` maakt de vaste poortnamen. De serienummers in dat script
+zijn waarschijnlijk placeholders: zoek de echte met `udevadm info -a -n /dev/ttyUSB0`.
+
+## DEMO-knop
+
+Rechtsboven in de topbalk staat een **DEMO**-knop. Aan = nepdata (RPM, gas, snelheid, enz.) zodat je
+het hele dashboard kunt bekijken zonder auto. Uit = weer de echte OBD-poort.
+
+## Statusindicatoren
+
+Naast de klok staan twee bolletjes: **K-BUS** en **OBD**. Helder = verbonden, gedimd = offline.
+Zakt de USB-kabel eruit, dan probeert de app elke 2 seconden opnieuw te verbinden.
+
+## Veiligheid
+
+- Zonder het vinkje "LIVE K-BUS TX" gaat er niets de bus op.
+- Met live TX aan worden raam-dicht, sloten en wissers geblokkeerd als de OBD-snelheid > 0 is of onbekend.
+
+## Tests
+
+```bash
+python -m unittest discover -s tests -t .
+```

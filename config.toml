@@ -1,0 +1,16 @@
+# Instellingen voor het BMW E46 dashboard. Command-line opties winnen hiervan.
+
+[serial]
+kbus_port = "/dev/bmw-ibus"   # udev-symlink uit scripts/init_cables.sh
+obd_port  = "/dev/bmw-obd"
+baud      = 9600
+
+[display]
+width  = 1024                 # fullscreen als het scherm hier kleiner of gelijk aan is
+height = 600
+
+[safety]
+live_tx = false               # K-Bus TX staat standaard UIT (alleen DEMO-frames in het log)
+
+[app]
+demo = false                  # true = nepdata, geen hardware nodig
