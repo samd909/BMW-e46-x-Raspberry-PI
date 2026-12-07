@@ -16,6 +16,9 @@ from bmw.obd.mock import MockReader
 from bmw.safety import block_reason, DANGEROUS_RISKS
 from bmw.ui.theme import STYLE, ACCENT, ACCENT_DIM
 from bmw.ui.widgets import Metric, hline, vline, heading
+from bmw.ui.media_page import MediaPage, MusicTile
+from bmw.media.bluez import BluezBackend
+from bmw.media.mock import MockBluetooth
 
 
 class E46Dashboard(QMainWindow):
@@ -28,8 +31,6 @@ class E46Dashboard(QMainWindow):
 
         self.kbus = KBusManager()
 
-        self.playing = False
-        self.volume_val = 55
         self.live_tx = cfg.live_tx  # standaard False: nooit automatisch sturen
 
         self.setWindowTitle("BMW E46 Dashboard")
@@ -118,6 +119,7 @@ class E46Dashboard(QMainWindow):
     def closeEvent(self, event):
         self.obd_reader.stop()
         self.kbus.shutdown()
+        self.bt.shutdown()
         event.accept()
 
     # --- FRAME: header + pages ---
@@ -185,9 +187,9 @@ class E46Dashboard(QMainWindow):
         root.addWidget(header_box)
         root.addWidget(hline())
 
+        self.page_media = self.create_media_page()   # eerst: HOME gebruikt de Bluetooth-backend
         self.page_home = self.create_home_page()
         self.page_auto = self.create_auto_page()
-        self.page_media = self.create_media_page()
         self.page_navi = self.create_navi_page()
         self.page_settings = self.create_settings_page()
         for page in (self.page_home, self.page_auto, self.page_media,
@@ -204,10 +206,10 @@ class E46Dashboard(QMainWindow):
 
         hero = QHBoxLayout()
         hero.setSpacing(0)
-        self.rpm_slider = Metric("ENGINE SPEED", "RPM", large=True, maximum=6800, decimals=0)
+        self.music_tile = MusicTile(self.bt, self.page_media.fetcher)
         self.throttle_slider = Metric("THROTTLE", "%", large=True, maximum=100, decimals=0)
         self.coolant_slider = Metric("COOLANT", "°C", large=True, maximum=120, decimals=0)
-        hero.addWidget(self.rpm_slider, 1)
+        hero.addWidget(self.music_tile, 1)
         hero.addWidget(vline())
         hero.addWidget(self.throttle_slider, 1)
         hero.addWidget(vline())
@@ -236,7 +238,6 @@ class E46Dashboard(QMainWindow):
 
     def update_obd_data(self, data):
         self.speed_kmh = data.get("speed")
-        self.rpm_slider.set_value(data.get("rpm"))
         self.throttle_slider.set_value(data.get("throttle"))
         self.coolant_slider.set_value(data.get("coolant"))
         for key, metric in self.small.items():
@@ -263,39 +264,10 @@ class E46Dashboard(QMainWindow):
 
     # --- MEDIA ---
     def create_media_page(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(120, 20, 120, 20)
-        layout.setSpacing(16)
-        layout.addStretch(1)
-
-        title = QLabel("AUDIO")
-        title.setObjectName("bigTitle")
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(title)
-
-        self.lbl_play_status = QLabel("Gepauzeerd")
-        self.lbl_play_status.setObjectName("muted")
-        self.lbl_play_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.lbl_play_status)
-
-        self.btn_play = QPushButton("▶")
-        self.btn_play.setObjectName("playBtn")
-        self.btn_play.setFixedSize(88, 88)
-        self.btn_play.clicked.connect(self.toggle_play)
-        layout.addWidget(self.btn_play, alignment=Qt.AlignmentFlag.AlignCenter)
-
-        vol = QHBoxLayout()
-        vol.setSpacing(16)
-        vol.addWidget(heading("VOLUME"))
-        slider = QSlider(Qt.Orientation.Horizontal)
-        slider.setRange(0, 100)
-        slider.setValue(self.volume_val)
-        slider.valueChanged.connect(lambda v: setattr(self, 'volume_val', v))
-        vol.addWidget(slider, 1)
-        layout.addSpacing(10)
-        layout.addLayout(vol)
-        layout.addStretch(1)
+        self.bt = MockBluetooth(self) if self.cfg.demo else BluezBackend(self.cfg.bt_name, self.cfg.bt_auto_connect, self)
+        self.bt.notice.connect(self.append_log)
+        page = MediaPage(self.bt, self.cfg.cover_art_online)
+        self.bt.start()
         return page
 
     # --- NAVI ---
@@ -427,11 +399,6 @@ class E46Dashboard(QMainWindow):
 
     def update_clock(self):
         self.lbl_clock.setText(datetime.datetime.now().strftime("%H:%M"))
-
-    def toggle_play(self):
-        self.playing = not self.playing
-        self.btn_play.setText("Ⅱ" if self.playing else "▶")
-        self.lbl_play_status.setText("Speelt" if self.playing else "Gepauzeerd")
 
     def start_maps(self):
         url = 'https://www.google.com/maps'

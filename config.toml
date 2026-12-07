@@ -14,3 +14,8 @@ live_tx = false               # K-Bus TX staat standaard UIT (alleen DEMO-frames
 
 [app]
 demo = false                  # true = nepdata, geen hardware nodig
+
+[media]
+bluetooth_name   = "BMW E46"  # naam waaronder je telefoon de Pi ziet bij het koppelen
+auto_connect     = true       # na het opstarten de laatst gebruikte telefoon verbinden
+cover_art_online = true       # albumhoes opzoeken (stuurt artiest + titel naar iTunes); false = nooit internet

@@ -17,6 +17,9 @@ class Config:
     height: int = 600
     live_tx: bool = False   # K-Bus TX staat standaard UIT
     demo: bool = False      # nepdata, geen hardware nodig
+    bt_name: str = "BMW E46"          # naam waaronder de telefoon de Pi ziet
+    bt_auto_connect: bool = True      # laatst gebruikte telefoon na opstarten proberen te verbinden
+    cover_art_online: bool = True     # albumhoes zoeken op internet (stuurt artiest+titel naar iTunes)
 
 
 def load_config(argv=None) -> Config:
@@ -43,6 +46,10 @@ def load_config(argv=None) -> Config:
         cfg.height = display.get("height", cfg.height)
         cfg.live_tx = safety.get("live_tx", cfg.live_tx)
         cfg.demo = raw.get("app", {}).get("demo", cfg.demo)
+        media = raw.get("media", {})
+        cfg.bt_name = media.get("bluetooth_name", cfg.bt_name)
+        cfg.bt_auto_connect = media.get("auto_connect", cfg.bt_auto_connect)
+        cfg.cover_art_online = media.get("cover_art_online", cfg.cover_art_online)
 
     if args.port:
         cfg.kbus_port = args.port

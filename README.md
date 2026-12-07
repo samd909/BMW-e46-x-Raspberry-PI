@@ -27,6 +27,7 @@ bmw/config.py        config laden (toml + command-line)
 bmw/ui/              thema, widgets, hoofdvenster
 bmw/bus/kbus.py      K-Bus (framing, verzenden)
 bmw/obd/mev9.py      MEV9 reader; mock.py = nepdata
+bmw/media/           Bluetooth via BlueZ (bluez.py), demo (mock.py), albumhoes (cover.py)
 scripts/             init_cables.sh (udev: /dev/bmw-ibus, /dev/bmw-obd)
 ```
 
@@ -55,3 +56,13 @@ Zakt de USB-kabel eruit, dan probeert de app elke 2 seconden opnieuw te verbinde
 ```bash
 python -m unittest discover -s tests -t .
 ```
+
+## MEDIA (Bluetooth)
+
+- Tab MEDIA: nu spelend (hoes, titel, voortgang, vorige/pauze/volgende, volume) en rechts de telefoons.
+- **NIEUWE TELEFOON**: 3 minuten zichtbaar als "BMW E46" (naam instelbaar in `config.toml`); koppel vanaf je telefoon, de Pi bevestigt automatisch en vertrouwt hem.
+- **ZOEK IN DE BUURT**: toont apparaten in de buurt; tik KOPPEL om vanaf de Pi te koppelen.
+- **VERBIND / VERBREEK** wisselt tussen gekoppelde telefoons; **WIS** (2x tikken) vergeet een telefoon.
+- Na opstarten probeert de Pi de laatst gebruikte telefoon te verbinden (`auto_connect`).
+- Albumhoes: BlueZ levert die niet, dus wordt hij opgezocht op iTunes (alleen artiest + titel, gecachet in `~/.cache/bmw-e46`). Zet `cover_art_online = false` om dat uit te zetten.
+- Raspberry Pi OS: heeft `bluez` en PipeWire nodig (standaard in Bookworm) voor de audio zelf; `sudo apt install bluez bluez-tools pipewire-audio libspa-0.2-bluetooth`.
