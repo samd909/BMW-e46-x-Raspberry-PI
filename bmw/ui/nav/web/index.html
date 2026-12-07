@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="lib/maplibre-gl.css">
+<style>
+  html, body, #map { margin: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  #msg { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+         color: #8A2A12; font: 700 14px sans-serif; letter-spacing: 2px; background: #000; }
+  .me { width: 44px; height: 44px; }
+  .me svg { width: 44px; height: 44px; filter: drop-shadow(0 0 6px #FF4A1C); }
+  #attrib { position: absolute; right: 8px; bottom: 4px; font: 10px sans-serif; color: #8A2A12;
+            background: rgba(0,0,0,.6); padding: 2px 6px; border-radius: 4px; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="msg"></div>
+<div id="attrib">© OpenStreetMap-bijdragers</div>
+<script src="lib/maplibre-gl.js"></script>
+<script src="lib/pmtiles.js"></script>
+<script src="style.js"></script>
+<script src="map.js"></script>
+</body>
+</html>

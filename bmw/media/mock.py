@@ -114,4 +114,5 @@ class MockBluetooth(BluetoothBackend):
         self._push()
 
     def set_volume(self, percent):
-        self._vol = percent
+        self._vol = max(0, min(100, int(percent)))
+        self._push()

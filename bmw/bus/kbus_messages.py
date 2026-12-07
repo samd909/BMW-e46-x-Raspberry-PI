@@ -86,7 +86,8 @@ def describe(frame):
         state = BUTTON_STATE.get(b & 0xF0, f"{b & 0xF0:02X}")
         button = BUTTONS.get(b & 0x0F, f"knop {b & 0x0F:02X}?")
         return f"{button} ({state})"
-    return ""
+    from bmw.bus.car_state import describe_state   # lokaal: car_state importeert dit bestand
+    return describe_state(f)
 
 
 def decode(raw):

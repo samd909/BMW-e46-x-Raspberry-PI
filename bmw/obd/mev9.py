@@ -67,12 +67,13 @@ PIDS = {
     "stft":     (0x06, 1, lambda d: (d[0] - 128) * 100.0 / 128.0),
     "ltft":     (0x07, 1, lambda d: (d[0] - 128) * 100.0 / 128.0),
     "voltage":  (0x42, 2, lambda d: _u16(d) / 1000.0),
+    "fuel":     (0x2F, 1, lambda d: d[0] * 100.0 / 255.0),   # TODO verifiëren: niet elke DME beantwoordt dit
 }
 
 PRIORITY = {
     "fast":   ["rpm", "throttle"],
     "medium": ["load", "speed", "maf", "timing"],
-    "slow":   ["coolant", "intake", "stft", "ltft", "voltage"],
+    "slow":   ["coolant", "intake", "stft", "ltft", "voltage", "fuel"],
 }
 EVERY = {"fast": 1, "medium": 3, "slow": 10}          # ronde-interval per groep
 MAX_AGE = {"fast": 1.5, "medium": 3.0, "slow": 15.0}  # seconden tot stale

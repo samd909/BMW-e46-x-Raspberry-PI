@@ -1,3 +1,4 @@
 PyQt6>=6.5
 pyserial>=3.5
 dbus-next>=0.2.3
+PyQt6-WebEngine>=6.5

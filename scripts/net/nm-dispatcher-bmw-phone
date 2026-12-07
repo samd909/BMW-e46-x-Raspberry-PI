@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# NetworkManager-dispatcher: markeert de telefoon-hotspot-interface voor de firewall.
+# Installeren: sudo install -m 755 nm-dispatcher-bmw-phone /etc/NetworkManager/dispatcher.d/90-bmw-phone
+# Zet de naam van het NM-profiel van je telefoon-hotspot in /etc/default/bmw-phone-firewall: PHONE_PROFILE="MijnTelefoon"
+IFACE="$1"; EVENT="$2"
+[[ -f /etc/default/bmw-phone-firewall ]] && source /etc/default/bmw-phone-firewall
+[[ -n "${PHONE_PROFILE:-}" && "${CONNECTION_ID:-}" == "$PHONE_PROFILE" ]] || exit 0
+case "$EVENT" in
+    up)   /usr/local/sbin/bmw-phone-firewall add-iface "$IFACE"; /usr/local/sbin/bmw-phone-firewall apply ;;
+    down) /usr/local/sbin/bmw-phone-firewall del-iface "$IFACE" ;;
+esac

@@ -27,6 +27,7 @@ bmw/config.py        config laden (toml + command-line)
 bmw/ui/              thema, widgets, hoofdvenster
 bmw/bus/kbus.py      K-Bus (framing, verzenden)
 bmw/obd/mev9.py      MEV9 reader; mock.py = nepdata
+bmw/nav/, bmw/net/     kaart/GPS, netwerkstatus + telefoondata-budget (zie docs/navigatie.md)
 bmw/media/           Bluetooth via BlueZ (bluez.py), demo (mock.py), albumhoes (cover.py)
 scripts/             init_cables.sh (udev: /dev/bmw-ibus, /dev/bmw-obd)
 ```

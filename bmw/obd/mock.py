@@ -38,4 +38,5 @@ class MockReader(QObject):
             "voltage": 13.9 + math.sin(t) * 0.1,
             "stft": math.sin(t / 3) * 4,
             "ltft": 1.5,
+            "fuel": 62 - (t / 60) % 40,
         })

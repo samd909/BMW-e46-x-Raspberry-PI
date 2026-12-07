@@ -27,6 +27,7 @@ ADAPTER = "org.bluez.Adapter1"
 DEVICE = "org.bluez.Device1"
 PLAYER = "org.bluez.MediaPlayer1"
 TRANSPORT = "org.bluez.MediaTransport1"
+NETWORK = "org.bluez.Network1"
 PROPS = "org.freedesktop.DBus.Properties"
 
 STATE_FILE = Path.home() / ".config" / "bmw-e46" / "bluetooth.json"
@@ -93,8 +94,9 @@ AGENT_PATH = "/bmw/agent"
 
 
 class BluezBackend(BluetoothBackend):
-    def __init__(self, adapter_name="BMW E46", auto_connect=True, parent=None):
+    def __init__(self, adapter_name="BMW E46", auto_connect=True, bt_tether=False, parent=None):
         super().__init__(parent)
+        self.bt_tether = bt_tether
         self.wanted_name = adapter_name
         self.auto_connect = auto_connect
         self._loop = None
@@ -204,9 +206,25 @@ class BluezBackend(BluetoothBackend):
         if changed.get("Paired") and not dev.get("Trusted"):
             # net gekoppeld: vertrouwen zodat de telefoon later zelf weer mag verbinden
             self._loop.create_task(self._set_prop(path, DEVICE, "Trusted", "b", True))
+        if changed.get("Connected") and self.bt_tether:
+            self._loop.create_task(self._tether(path))
         if changed.get("Connected") and dev.get("Address"):
             self._last_addr = dev["Address"]
             self._save_state(last_device=self._last_addr)
+
+    async def _tether(self, path):
+        """Internet via Bluetooth (PAN/NAP) van de telefoon. NetworkManager pakt de bnep-interface op."""
+        await asyncio.sleep(3)      # Network1 verschijnt pas even na de verbinding
+        if NETWORK not in self._objs.get(path, {}):
+            return                  # telefoon biedt geen tethering aan
+        if self._objs[path][NETWORK].get("Connected"):
+            return
+        try:
+            reply = await self._call(path, NETWORK, "Connect", "s", ["nap"], timeout=30)
+            self.notice.emit(f"Bluetooth-internet verbonden ({reply.body[0] if reply.body else 'bnep'})")
+        except Exception as e:
+            self.notice.emit("Bluetooth-internet niet gelukt: zet op de telefoon "
+                             f"Persoonlijke hotspot / Bluetooth-tethering aan ({e})")
 
     # ---------- snapshot ----------
     def _adapter_path(self):
@@ -388,7 +406,7 @@ class BluezBackend(BluetoothBackend):
         elif shutil.which("wpctl"):
             subprocess.Popen(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{percent}%"],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.snapshot.volume = percent
+        self._publish(volume=percent)
 
     # ---------- onthouden welke telefoon het laatst verbonden was ----------
     @staticmethod

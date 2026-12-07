@@ -22,6 +22,7 @@ class CoverFetcher(QObject):
         super().__init__(parent)
         self.enabled = enabled
         self._pending = set()
+        self.allow_online = lambda: True    # extra regel van buitenaf (bv. nooit via telefoondata)
 
     @staticmethod
     def key(artist, album, title):
@@ -33,7 +34,7 @@ class CoverFetcher(QObject):
         if f.is_file():
             self.ready.emit(key, f.read_bytes())
             return key
-        if self.enabled and key not in self._pending and (artist or title):
+        if self.enabled and self.allow_online() and key not in self._pending and (artist or title):
             self._pending.add(key)
             threading.Thread(target=self._fetch, args=(key, artist, album, title), daemon=True).start()
         return key

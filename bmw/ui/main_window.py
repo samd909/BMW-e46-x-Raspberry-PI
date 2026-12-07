@@ -1,7 +1,5 @@
 """Hoofdvenster van het dashboard."""
 import datetime
-import shutil
-import subprocess
 
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
@@ -16,9 +14,19 @@ from bmw.obd.mock import MockReader
 from bmw.safety import block_reason, DANGEROUS_RISKS
 from bmw.ui.theme import STYLE, ACCENT, ACCENT_DIM
 from bmw.ui.widgets import Metric, hline, vline, heading
-from bmw.ui.media_page import MediaPage, MusicTile
+from bmw.ui.media_page import MediaPage
 from bmw.media.bluez import BluezBackend
 from bmw.media.mock import MockBluetooth
+from bmw.nav.gps import GpsService, MockGps
+from bmw.net.connectivity import ConnectivityService, MockConnectivity
+from bmw.net.data_budget import DataBudget, Firewall, MB
+from bmw.services import Services
+from bmw.ui.pages.navi_page import NaviPage
+from bmw.bus.car_state import CarState, apply_frame, volume_step
+from bmw.bus.kbus_messages import parse_frame
+from bmw.bus.mock_car import MockCar
+from bmw.ui.home_widgets import CarView, RpmGauge, VolumeOSD
+from bmw.ui.media_page import MusicTile
 
 
 class E46Dashboard(QMainWindow):
@@ -30,6 +38,7 @@ class E46Dashboard(QMainWindow):
         self.baud = cfg.baud
 
         self.kbus = KBusManager()
+        self.car = CarState()
 
         self.live_tx = cfg.live_tx  # standaard False: nooit automatisch sturen
 
@@ -48,6 +57,10 @@ class E46Dashboard(QMainWindow):
         self.btn_demo.blockSignals(False)
         self.start_reader(demo=cfg.demo)
 
+        self.mock_car = None
+        if cfg.demo:
+            self.mock_car = MockCar(self.kbus, self)
+            self.mock_car.start()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll_queue)
         self.timer.start(100)
@@ -120,6 +133,9 @@ class E46Dashboard(QMainWindow):
         self.obd_reader.stop()
         self.kbus.shutdown()
         self.bt.shutdown()
+        self.net.shutdown()
+        self.gps.stop()
+        self.page_navi.shutdown()
         event.accept()
 
     # --- FRAME: header + pages ---
@@ -157,6 +173,9 @@ class E46Dashboard(QMainWindow):
 
         self.pill_kbus = QLabel()
         self.pill_obd = QLabel()
+        self.pill_net = QLabel()
+        self.pill_net.setTextFormat(Qt.TextFormat.RichText)
+        self.set_pill(self.pill_net, "NET", False, "offline")
         self.pill_kbus.setTextFormat(Qt.TextFormat.RichText)
         self.pill_obd.setTextFormat(Qt.TextFormat.RichText)
         self.set_pill(self.pill_kbus, "K-BUS", False, "OFF")
@@ -177,6 +196,7 @@ class E46Dashboard(QMainWindow):
         right.addStretch(1)
         right.addWidget(self.pill_kbus)
         right.addWidget(self.pill_obd)
+        right.addWidget(self.pill_net)
         right.addWidget(self.btn_demo)
         right.addWidget(self.lbl_clock)
         header.addLayout(right, 1)
@@ -196,52 +216,91 @@ class E46Dashboard(QMainWindow):
                      self.page_navi, self.page_settings):
             self.stack.addWidget(page)
         root.addWidget(self.stack, 1)
+        self.osd = VolumeOSD(central)
 
-    # --- HOME: live engine data, nothing else ---
+    # --- HOME: auto, toerenteller met snelheid, kernwaarden, brandstof, buitentemperatuur, muziek ---
     def create_home_page(self):
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(8, 0, 8, 8)
+        layout.setContentsMargins(8, 0, 8, 0)
         layout.setSpacing(0)
 
-        hero = QHBoxLayout()
-        hero.setSpacing(0)
-        self.music_tile = MusicTile(self.bt, self.page_media.fetcher)
-        self.throttle_slider = Metric("THROTTLE", "%", large=True, maximum=100, decimals=0)
-        self.coolant_slider = Metric("COOLANT", "°C", large=True, maximum=120, decimals=0)
-        hero.addWidget(self.music_tile, 1)
-        hero.addWidget(vline())
-        hero.addWidget(self.throttle_slider, 1)
-        hero.addWidget(vline())
-        hero.addWidget(self.coolant_slider, 1)
-        layout.addLayout(hero, 3)
-
+        top = QHBoxLayout()
+        top.setSpacing(0)
+        self.car_view = CarView()
+        self.car_view.setFixedWidth(250)
+        top.addWidget(self.car_view)
+        top.addWidget(vline())
+        self.gauge = RpmGauge()
+        top.addWidget(self.gauge, 1)
+        top.addWidget(vline())
+        side = QVBoxLayout()
+        side.setSpacing(0)
         self.small = {}
-        rows = [
-            [("intake", "INTAKE", "°C", 0), ("maf", "AIRFLOW", "g/s", 1),
-             ("timing", "IGNITION", "°", 1), ("load", "LOAD", "%", 0)],
-            [("speed", "SPEED", "km/h", 0), ("voltage", "VOLTAGE", "V", 1),
-             ("stft", "FUEL TRIM S", "%", 1), ("ltft", "FUEL TRIM L", "%", 1)],
-        ]
-        for spec in rows:
-            layout.addWidget(hline())
-            row = QHBoxLayout()
-            row.setSpacing(0)
-            for i, (key, title, unit, dec) in enumerate(spec):
-                if i:
-                    row.addWidget(vline())
-                m = Metric(title, unit, decimals=dec)
-                self.small[key] = m
-                row.addWidget(m, 1)
-            layout.addLayout(row, 2)
+        for i, (key, title, unit, maximum, dec) in enumerate([
+                ("coolant", "COOLANT", "°C", 120, 0), ("throttle", "THROTTLE", "%", 100, 0),
+                ("voltage", "VOLTAGE", "V", 16, 1)]):
+            if i:
+                side.addWidget(hline())
+            m = Metric(title, unit, maximum=maximum, decimals=dec)
+            self.small[key] = m
+            side.addWidget(m, 1)
+        side_box = QWidget()
+        side_box.setFixedWidth(250)
+        side_box.setLayout(side)
+        top.addWidget(side_box)
+        layout.addLayout(top, 5)
+
+        layout.addWidget(hline())
+        bottom = QHBoxLayout()
+        bottom.setSpacing(0)
+        for key, title, unit, maximum, dec in (("fuel", "FUEL", "%", 100, 0), ("outside", "OUTSIDE", "°C", None, 0)):
+            m = Metric(title, unit, maximum=maximum, decimals=dec)
+            m.setFixedWidth(200)
+            self.small[key] = m
+            bottom.addWidget(m)
+            bottom.addWidget(vline())
+        self.music_tile = MusicTile(self.bt, self.page_media.fetcher, compact=True)
+        bottom.addWidget(self.music_tile, 1)
+        layout.addLayout(bottom, 2)
         return page
 
     def update_obd_data(self, data):
         self.speed_kmh = data.get("speed")
-        self.throttle_slider.set_value(data.get("throttle"))
-        self.coolant_slider.set_value(data.get("coolant"))
+        self.services.speed_kmh = self.speed_kmh
+        self.gauge.set_values(data.get("rpm"), self.speed_kmh)
         for key, metric in self.small.items():
-            metric.set_value(data.get(key))
+            if key != "outside":
+                metric.set_value(data.get(key))
+
+    # --- auto-toestand uit de K-Bus (deuren, buitentemperatuur, MFL-volume) ---
+    def process_frames(self):
+        changed = False
+        while not self.kbus.frame_queue.empty():
+            try:
+                frame = parse_frame(self.kbus.frame_queue.get_nowait())
+            except ValueError:
+                continue
+            new = apply_frame(self.car, frame)
+            if new != self.car:
+                self.car, changed = new, True
+            step = volume_step(frame)
+            if step and self.cfg.mfl_volume:
+                self.on_mfl_volume(step)
+        if changed:
+            self.car_view.set_state(self.car)
+            self.small["outside"].set_value(self.car.outside_c)
+
+    def on_mfl_volume(self, step):
+        cur = self.bt.snapshot.volume
+        new = max(0, min(100, (50 if cur is None else cur) + step * self.cfg.mfl_volume_step))
+        self.bt.set_volume(new)
+        self.osd.show_volume(new)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if hasattr(self, "osd"):
+            self.osd.reposition()
 
     # --- AUTO: one column per group, no boxes ---
     def create_auto_page(self):
@@ -264,37 +323,39 @@ class E46Dashboard(QMainWindow):
 
     # --- MEDIA ---
     def create_media_page(self):
-        self.bt = MockBluetooth(self) if self.cfg.demo else BluezBackend(self.cfg.bt_name, self.cfg.bt_auto_connect, self)
+        cfg = self.cfg
+        self.bt = MockBluetooth(self) if cfg.demo else BluezBackend(
+            cfg.bt_name, cfg.bt_auto_connect, cfg.bt_tether and cfg.phone_data_mode != "off", self)
         self.bt.notice.connect(self.append_log)
-        page = MediaPage(self.bt, self.cfg.cover_art_online)
+        # netwerk + telefoondata-budget
+        if cfg.demo:
+            self.net = MockConnectivity(self)
+            firewall = None
+        else:
+            self.net = ConnectivityService(cfg.home_wifi_ssid, cfg.phone_hotspot_ssid, self)
+            firewall = Firewall(notice=self.append_log)
+        self.net.notice.connect(self.append_log)
+        self.budget = DataBudget(cfg.monthly_cap_mb, cfg.phone_data_mode, firewall, parent=self)
+        self.budget.cap_reached.connect(lambda: self.append_log("NET: maandlimiet telefoondata bereikt, telefoon afgesloten"))
+        self.net.state_changed.connect(self.on_net_state)
+        self.services = Services(cfg, self.kbus, self.bt, self.net, self.budget)
+
+        page = MediaPage(self.bt, cfg.cover_art_online)
+        # hoezen alleen via thuis-wifi (of cache), nooit via de telefoon
+        page.fetcher.allow_online = lambda: self.net.state.big_downloads_ok
         self.bt.start()
+        self.net.start()
+        self.budget.apply()
+        self.net_timer = QTimer(self)
+        self.net_timer.timeout.connect(self.sample_budget)
+        self.net_timer.start(10000)
         return page
 
     # --- NAVI ---
     def create_navi_page(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(220, 20, 220, 20)
-        layout.setSpacing(16)
-        layout.addStretch(1)
-
-        title = QLabel("NAVIGATIE")
-        title.setObjectName("bigTitle")
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(title)
-
-        sub = QLabel("Google Maps • volledig scherm")
-        sub.setObjectName("muted")
-        sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(sub)
-
-        btn = QPushButton("OPEN GOOGLE MAPS")
-        btn.setProperty("class", "primary")
-        btn.setFixedHeight(64)
-        btn.clicked.connect(self.start_maps)
-        layout.addSpacing(10)
-        layout.addWidget(btn)
-        layout.addStretch(1)
+        self.gps = MockGps(parent=self) if self.cfg.demo else GpsService(self.cfg.gpsd_host, self.cfg.gpsd_port, self)
+        page = NaviPage(self.services, self.gps)
+        self.gps.start()
         return page
 
     # --- SETTINGS ---
@@ -320,6 +381,17 @@ class E46Dashboard(QMainWindow):
         self.btn_connect = QPushButton("K-BUS VERBINDEN / VERBREKEN", clicked=self.toggle_serial)
         left.addWidget(self.btn_connect)
 
+        left.addSpacing(10)
+        left.addWidget(heading("TELEFOONDATA"))
+        self.btn_phone_data = QPushButton("", clicked=self.toggle_phone_data)
+        left.addWidget(self.btn_phone_data)
+        self.lbl_usage = QLabel("")
+        self.lbl_usage.setObjectName("muted")
+        left.addWidget(self.lbl_usage)
+        if self.cfg.demo:
+            left.addWidget(QPushButton("NET WISSELEN (DEMO)", clicked=lambda: self.net.cycle()))
+        self.refresh_phone_data()
+
         left.addSpacing(6)
         self.chk_live = QCheckBox("LIVE K-BUS TX TOESTAAN")
         self.chk_live.toggled.connect(lambda on: setattr(self, 'live_tx', on))
@@ -336,9 +408,46 @@ class E46Dashboard(QMainWindow):
         right.addWidget(heading("LOG"))
         self.log_widget = QTextEdit()
         self.log_widget.setReadOnly(True)
+        for line in getattr(self, "_early_log", []):
+            self.log_widget.append(line)
         right.addWidget(self.log_widget, 1)
         layout.addLayout(right, 3)
         return page
+
+    # --- NETWERK / TELEFOONDATA ---
+    KIND_NAMES = {"none": "offline", "phone_bt": "Telefoon (BT)", "phone_wifi": "Telefoon (wifi)",
+                  "home_wifi": "Thuis-wifi", "other": "Netwerk"}
+
+    def on_net_state(self, st):
+        text = self.KIND_NAMES.get(st.kind, st.kind) + ("" if st.online or st.kind == "none" else " (geen internet)")
+        if st.is_phone:
+            text += f" • {self.budget.used_bytes / MB:.1f} MB deze maand"
+        self.set_pill(self.pill_net, "NET", st.online, text)
+        self.sample_budget()
+
+    def sample_budget(self):
+        st = self.net.state
+        if st.is_phone and st.iface:
+            self.budget.sample(st.iface)
+            self.on_net_pill_refresh()
+        self.refresh_phone_data()
+
+    def on_net_pill_refresh(self):
+        st = self.net.state
+        if st.is_phone:
+            self.pill_net.setToolTip(f"NET: {self.KIND_NAMES[st.kind]} • {self.budget.used_bytes / MB:.1f} MB deze maand")
+
+    def toggle_phone_data(self):
+        self.budget.set_mode("off" if self.budget.mode == "small" else "small")
+        self.refresh_phone_data()
+
+    def refresh_phone_data(self):
+        if not hasattr(self, "btn_phone_data"):
+            return
+        b = self.budget
+        self.btn_phone_data.setText("TELEFOONDATA: ALLEEN ZOEKEN" if b.mode == "small" else "TELEFOONDATA: UIT")
+        note = "  • limiet bereikt, afgesloten" if b.capped else ""
+        self.lbl_usage.setText(f"{b.used_bytes / MB:.1f} van {b.cap_bytes / MB:.0f} MB deze maand{note}")
 
     # --- LOGICA ---
     def send_cmd(self, name, payload, risk='normal'):
@@ -389,24 +498,18 @@ class E46Dashboard(QMainWindow):
 
     def poll_queue(self):
         self.refresh_kbus_status()
+        self.process_frames()
         while not self.kbus.rx_queue.empty():
             item = self.kbus.rx_queue.get_nowait()
             self.append_log(item)
 
     def append_log(self, text):
         timestamp = datetime.datetime.now().strftime("%H:%M:%S")
-        self.log_widget.append(f"{timestamp} {text}")
+        line = f"{timestamp} {text}"
+        if getattr(self, "log_widget", None) is None:     # SETTINGS-pagina bestaat nog niet: bewaren
+            self._early_log = getattr(self, "_early_log", []) + [line]
+            return
+        self.log_widget.append(line)
 
     def update_clock(self):
         self.lbl_clock.setText(datetime.datetime.now().strftime("%H:%M"))
-
-    def start_maps(self):
-        url = 'https://www.google.com/maps'
-        browser = next((shutil.which(n) for n in ('chromium-browser', 'chromium', 'google-chrome') if shutil.which(n)), None)
-        if browser:
-            subprocess.Popen([browser, '--kiosk', '--new-window', url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            self.append_log("Google Maps geopend in kiosk")
-        else:
-            import webbrowser
-            webbrowser.open(url)
-            self.append_log("Google Maps geopend in browser")

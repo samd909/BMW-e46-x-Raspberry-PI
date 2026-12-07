@@ -449,11 +449,14 @@ class MediaPage(QWidget):
 class MusicTile(QWidget):
     """Grote HOME-tegel (zelfde formaat als de meters): hoes, titel/artiest en vorige/pauze/volgende."""
 
-    def __init__(self, backend, fetcher, parent=None):
+    def __init__(self, backend, fetcher, compact=False, parent=None):
         super().__init__(parent)
         self.backend, self.fetcher = backend, fetcher
         self._key = None
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        if compact:
+            self._build_compact()
+            return
 
         title = QLabel("NOW PLAYING")
         title.setObjectName("metricTitle")
@@ -493,13 +496,42 @@ class MusicTile(QWidget):
         layout.addSpacing(8)
         layout.addLayout(ctl)
 
-        fetcher.ready.connect(self._cover_ready)
+        self._wire()
+
+    def _wire(self):
+        self.fetcher.ready.connect(self._cover_ready)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(60)
         self._timer.timeout.connect(self.refresh)
-        backend.changed.connect(self._timer.start)
+        self.backend.changed.connect(self._timer.start)
         self.refresh()
+
+    def _build_compact(self):
+        """Smalle balk: hoes | titel + artiest | vorige / pauze / volgende."""
+        self.cover = CoverView(76)
+        self.lbl_title = ElidedLabel("tileTitle")
+        self.lbl_artist = ElidedLabel("tileArtist")
+        self.setStyleSheet(PAGE_STYLE + f"""
+            QLabel#tileTitle {{ color: {ACCENT_HI}; font-size: 20px; font-weight: 600; }}
+            QLabel#tileArtist {{ color: {ACCENT_DIM}; font-size: 13px; }}""")
+        text = QVBoxLayout()
+        text.setSpacing(2)
+        text.addStretch(1)
+        text.addWidget(self.lbl_title)
+        text.addWidget(self.lbl_artist)
+        text.addStretch(1)
+        self.btn_prev = self._btn("⏮", self.backend.previous)
+        self.btn_play = self._btn("▶", self.backend.play_pause)
+        self.btn_next = self._btn("⏭", self.backend.next)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(20, 10, 20, 10)
+        row.setSpacing(14)
+        row.addWidget(self.cover)
+        row.addLayout(text, 1)
+        for b in (self.btn_prev, self.btn_play, self.btn_next):
+            row.addWidget(b)
+        self._wire()
 
     @staticmethod
     def _btn(glyph, slot):

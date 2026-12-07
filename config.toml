@@ -19,3 +19,24 @@ demo = false                  # true = nepdata, geen hardware nodig
 bluetooth_name   = "BMW E46"  # naam waaronder je telefoon de Pi ziet bij het koppelen
 auto_connect     = true       # na het opstarten de laatst gebruikte telefoon verbinden
 cover_art_online = true       # albumhoes opzoeken (stuurt artiest + titel naar iTunes); false = nooit internet
+mfl_volume       = true       # stuurknoppen VOL+/VOL- regelen het volume van de Pi (zet uit als de radio zelf al meeregelt)
+mfl_volume_step  = 5          # procent per druk
+
+[nav]
+data_dir = "/home/pi/bmw-data"     # liefst op een USB-SSD, niet de SD-kaart (of: python main.py --data-dir ...)
+gpsd_host = "127.0.0.1"
+valhalla_url = "http://127.0.0.1:8002"
+online_geocoder = true
+
+[net]
+bt_tether = true                   # internet via Bluetooth van de telefoon proberen
+phone_hotspot_ssid = ""            # optioneel: wifi-hotspot van de telefoon
+home_wifi_ssid = ""                # thuis-wifi = niet-metered; alleen daar mogen grote downloads
+
+[mapdata]
+manifest_url = "https://github.com/samd909/e46-mapdata/releases/latest/download/manifest.json"
+keep_versions = 2                  # kaart-updates ALLEEN via home_wifi_ssid; geen instelling om dat te omzeilen
+
+[phone_data]
+mode = "small"                     # off | small  ("small" = alleen adres zoeken, kleine API-calls)
+monthly_cap_mb = 20                # harde limiet voor ALLE data via de telefoon per maand
