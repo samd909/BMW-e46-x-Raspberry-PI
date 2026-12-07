@@ -1,7 +1,7 @@
 import unittest
 
 from bmw.obd.mev9 import (
-    PIDS, build_frame, extract_pid_data, due_names, xor_checksum,
+    PIDS, MEV9Reader, build_frame, extract_pid_data, due_names, xor_checksum,
 )
 from bmw.safety import block_reason
 
@@ -89,6 +89,65 @@ class SafetyTests(unittest.TestCase):
 
     def test_dangerous_allowed_when_standing_still(self):
         self.assertIsNone(block_reason("lock", 0, live=True))
+
+
+class FakeReader(MEV9Reader):
+    """MEV9Reader zonder seriële poort: alleen de PIDs in `answers` krijgen antwoord."""
+
+    def __init__(self, answers):
+        super().__init__("/dev/null")
+        self.answers = answers      # pid -> databytes
+        self.requested = []
+
+    def read_pid(self, pid):
+        self.requested.append(pid)
+        return self.answers.get(pid)
+
+
+class UnsupportedPidTests(unittest.TestCase):
+    ANSWERS = {0x0C: bytes([0x1A, 0xF8]), 0x11: bytes([0x80]), 0x05: bytes([0x7B]),
+               0x42: bytes([0x36, 0xB0]), 0x2F: bytes([0x80])}   # geen stft/ltft/intake/load/...
+
+    def test_voltage_and_fuel_read_even_when_other_pids_fail(self):
+        r = FakeReader(self.ANSWERS)
+        r.poll_cycle(0)           # cyclus 0: alle groepen aan de beurt
+        self.assertAlmostEqual(r.values["voltage"], 14.0)
+        self.assertAlmostEqual(r.values["fuel"], 128 * 100 / 255, places=3)
+        self.assertEqual(r.values["coolant"], 83)
+
+    def test_unsupported_pid_is_backed_off(self):
+        r = FakeReader(self.ANSWERS)
+        for cycle in range(0, 40):
+            r.poll_cycle(cycle)
+        self.assertGreaterEqual(r.fail_counts["stft"], 3)
+        stft_requests = r.requested.count(PIDS["stft"][0])
+        self.assertLessEqual(stft_requests, 5)       # niet elke 10e ronde blijven proberen
+
+    def test_discovery_parses_bitmaps_like_the_real_dme(self):
+        # echte antwoorden van de MEV9: PID 00 -> BE 1F E8 11, PID 20 -> 80 00 10 00
+        r = FakeReader({0x00: bytes([0xBE, 0x1F, 0xE8, 0x11]), 0x20: bytes([0x80, 0x00, 0x10, 0x00])})
+        found = r.discover_supported()
+        for pid in (0x05, 0x0C, 0x0D, 0x11, 0x20, 0x21, 0x34):
+            self.assertIn(pid, found)
+        for pid in (0x42, 0x2F, 0x46):
+            self.assertNotIn(pid, found)
+        r.supported = found
+        self.assertEqual(r.unsupported_names(), {"voltage", "fuel", "ambient"})
+
+    def test_unsupported_pids_are_never_requested(self):
+        r = FakeReader(self.ANSWERS)
+        r.supported = {0x0C, 0x11, 0x05, 0x04, 0x06, 0x07, 0x0D, 0x0E, 0x0F, 0x10, 0x00, 0x20}
+        r.poll_cycle(0)
+        for pid in (0x42, 0x2F, 0x46):
+            self.assertNotIn(pid, r.requested)
+
+    def test_no_answer_to_discovery_means_unknown(self):
+        self.assertEqual(FakeReader({}).discover_supported(), set())
+
+    def test_silent_dme_stops_the_round_quickly(self):
+        r = FakeReader({})
+        self.assertEqual(r.poll_cycle(0), 0)
+        self.assertLessEqual(len(r.requested), 2)
 
 
 if __name__ == "__main__":

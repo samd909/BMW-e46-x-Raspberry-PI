@@ -39,6 +39,8 @@ class E46Dashboard(QMainWindow):
 
         self.kbus = KBusManager()
         self.car = CarState()
+        self.obd_unsupported = set()
+        self.src = {}          # tegel -> OBD-waarde (afwijkend als de DME iets niet kent)
 
         self.live_tx = cfg.live_tx  # standaard False: nooit automatisch sturen
 
@@ -97,6 +99,7 @@ class E46Dashboard(QMainWindow):
         self.obd_reader.data_received.connect(self.update_obd_data)
         self.obd_reader.error_received.connect(self.on_obd_error)
         self.obd_reader.status_changed.connect(self.on_obd_status)
+        self.obd_reader.unsupported_changed.connect(self.on_obd_unsupported)
         self.obd_reader.start()
 
     def set_demo(self, on):
@@ -265,13 +268,30 @@ class E46Dashboard(QMainWindow):
         layout.addLayout(bottom, 2)
         return page
 
+    def on_obd_unsupported(self, names):
+        """De DME kent sommige PIDs niet: tonen als N/A, en VOLTAGE vervangen door LOAD."""
+        self.obd_unsupported = set(names)
+        if "voltage" in names:
+            self.src["voltage"] = "load"
+            self.small["voltage"].configure("LOAD", "%", 100, 0)
+        else:
+            self.src["voltage"] = "voltage"
+            self.small["voltage"].configure("VOLTAGE", "V", 16, 1)
+
     def update_obd_data(self, data):
         self.speed_kmh = data.get("speed")
         self.services.speed_kmh = self.speed_kmh
         self.gauge.set_values(data.get("rpm"), self.speed_kmh)
         for key, metric in self.small.items():
-            if key != "outside":
-                metric.set_value(data.get(key))
+            if key == "outside":
+                continue
+            source = self.src.get(key, key)
+            if source in self.obd_unsupported:
+                metric.set_unavailable()
+            else:
+                metric.set_value(data.get(source))
+        self.obd_ambient = data.get("ambient")
+        self.show_outside()
 
     # --- auto-toestand uit de K-Bus (deuren, buitentemperatuur, MFL-volume) ---
     def process_frames(self):
@@ -289,7 +309,13 @@ class E46Dashboard(QMainWindow):
                 self.on_mfl_volume(step)
         if changed:
             self.car_view.set_state(self.car)
-            self.small["outside"].set_value(self.car.outside_c)
+            self.show_outside()
+
+    def show_outside(self):
+        """Buitentemperatuur: K-Bus heeft voorrang, anders de OBD-waarde (PID 0x46)."""
+        t = self.car.outside_c
+        amb = getattr(self, "obd_ambient", None)
+        self.small["outside"].set_value(t if t is not None else amb)
 
     def on_mfl_volume(self, step):
         cur = self.bt.snapshot.volume

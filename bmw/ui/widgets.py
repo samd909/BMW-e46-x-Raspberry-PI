@@ -63,6 +63,21 @@ class Metric(QWidget):
             self.bar.setTextVisible(False)
             layout.addWidget(self.bar)
 
+    def configure(self, title, unit, maximum=None, decimals=0):
+        """Dezelfde tegel voor een andere waarde gebruiken (bv. als de DME de oorspronkelijke niet kent)."""
+        self.title.setText(title)
+        self.unit.setText(unit)
+        self.decimals = decimals
+        if self.bar and maximum:
+            self.maximum = maximum
+            self.bar.setRange(0, maximum)
+
+    def set_unavailable(self):
+        """De bron levert deze waarde niet (anders dan '--' = even geen meting)."""
+        self.value.setText("N/A")
+        if self.bar:
+            self.bar.setValue(0)
+
     def set_value(self, value):
         if value is None:
             self.value.setText("--")

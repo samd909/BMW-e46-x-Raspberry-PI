@@ -9,6 +9,7 @@ class MockReader(QObject):
     data_received = pyqtSignal(dict)
     error_received = pyqtSignal(str)
     status_changed = pyqtSignal(str)
+    unsupported_changed = pyqtSignal(object)
 
     def __init__(self, parent=None):
         super().__init__(parent)

@@ -68,13 +68,16 @@ PIDS = {
     "ltft":     (0x07, 1, lambda d: (d[0] - 128) * 100.0 / 128.0),
     "voltage":  (0x42, 2, lambda d: _u16(d) / 1000.0),
     "fuel":     (0x2F, 1, lambda d: d[0] * 100.0 / 255.0),   # TODO verifiëren: niet elke DME beantwoordt dit
+    "ambient":  (0x46, 1, lambda d: d[0] - 40),                  # buitentemp als de K-Bus niets geeft
 }
 
 PRIORITY = {
     "fast":   ["rpm", "throttle"],
     "medium": ["load", "speed", "maf", "timing"],
-    "slow":   ["coolant", "intake", "stft", "ltft", "voltage", "fuel"],
+    "slow":   ["coolant", "intake", "stft", "ltft", "voltage", "fuel", "ambient"],
 }
+UNSUPPORTED_AFTER = 3     # zoveel keer achter elkaar geen antwoord (terwijl de DME wel praat) = niet ondersteund
+RETRY_UNSUPPORTED = 60    # zo'n PID daarna maar elke 60e ronde nog eens proberen
 EVERY = {"fast": 1, "medium": 3, "slow": 10}          # ronde-interval per groep
 MAX_AGE = {"fast": 1.5, "medium": 3.0, "slow": 15.0}  # seconden tot stale
 GROUP_OF = {name: grp for grp, names in PRIORITY.items() for name in names}
@@ -98,6 +101,7 @@ class MEV9Reader(QThread):
     data_received = pyqtSignal(dict)
     error_received = pyqtSignal(str)
     status_changed = pyqtSignal(str)
+    unsupported_changed = pyqtSignal(object)   # set van namen die de DME niet kent (bv. {"voltage", "fuel"})
 
     UPDATE_INTERVAL = 0.20
     OFFLINE_INTERVAL = 1.0     # rustiger pollen zolang de DME niet antwoordt
@@ -114,6 +118,9 @@ class MEV9Reader(QThread):
         self.stamps = {}
         self._dead_cycles = 0
         self._last_error = None
+        self.fail_counts = {}      # naam -> opeenvolgende mislukte reads
+        self.supported = None      # set PIDs die de DME zegt te kennen (None = nog niet opgevraagd)
+        self.cycle_no = 0
 
     # ---- laag niveau ----
     @staticmethod
@@ -200,26 +207,63 @@ class MEV9Reader(QThread):
         self.ser.reset_output_buffer()
         self._last_error = None
         self._dead_cycles = 0
+        self.supported = None      # na elke (her)verbinding opnieuw opvragen
         self._set_status("CONNECTING")
         return True
 
     # ---- ronde ----
+    def discover_supported(self):
+        """Vraag de DME welke Mode 01 PIDs hij kent (bitmaps in PID 00, 20, 40, 60). Lege set = geen antwoord."""
+        found = set()
+        for base in (0x00, 0x20, 0x40, 0x60):
+            data = self.read_pid(base)
+            if data is None or len(data) < 4:
+                break
+            bits = int.from_bytes(data[:4], "big")
+            got = {base + i + 1 for i in range(32) if bits & (1 << (31 - i))}
+            found |= got
+            if base + 0x20 not in got:
+                break
+        return found
+
+    def unsupported_names(self):
+        if not self.supported:
+            return set()
+        return {n for n, (pid, *_rest) in PIDS.items() if pid not in self.supported}
+
+    def _skip(self, name, cycle):
+        """PID die de DME niet kent (bitmap) of niet beantwoordt: niet elke ronde 0,35 s verspillen."""
+        if self.supported and PIDS[name][0] not in self.supported:
+            return True
+        return self.fail_counts.get(name, 0) >= UNSUPPORTED_AFTER and cycle % RETRY_UNSUPPORTED != 0
+
     def poll_cycle(self, cycle):
-        """Lees de waarden die nu aan de beurt zijn. Geeft het aantal gelukte reads."""
+        """Lees de waarden die nu aan de beurt zijn. Geeft het aantal gelukte reads.
+
+        Een PID die niet antwoordt mag de rest van de ronde niet blokkeren: alleen als er in
+        deze ronde nog NIETS antwoordde (en twee reads achter elkaar faalden) praat de DME
+        blijkbaar niet en stoppen we de ronde.
+        """
         names = ["rpm"] if self.status == "OFFLINE" else due_names(cycle)
         ok_count = 0
         consecutive_fail = 0
         for name in names:
             if not self.running:
                 break
+            if self._skip(name, cycle):
+                continue
             pid, min_len, convert = PIDS[name]
             data = self.read_pid(pid)
             if data is None or len(data) < min_len:
                 consecutive_fail += 1
-                if consecutive_fail >= 2:   # DME antwoordt niet: ronde meteen stoppen
+                self.fail_counts[name] = self.fail_counts.get(name, 0) + 1
+                if self.fail_counts[name] == UNSUPPORTED_AFTER and ok_count > 0:
+                    self.error_received.emit(f"OBD: {name} (PID {pid:02X}) wordt niet beantwoord door de DME")
+                if consecutive_fail >= 2 and ok_count == 0:   # DME antwoordt helemaal niet
                     break
                 continue
             consecutive_fail = 0
+            self.fail_counts[name] = 0
             ok_count += 1
             self.values[name] = convert(data)
             self.stamps[name] = time.monotonic()
@@ -249,6 +293,13 @@ class MEV9Reader(QThread):
                     self._sleep(self.RECONNECT_INTERVAL)
                     continue
             try:
+                if not self.supported:
+                    found = self.discover_supported()
+                    if found:
+                        self.supported = found
+                        self.unsupported_changed.emit(self.unsupported_names())
+                        missing = ", ".join(sorted(self.unsupported_names())) or "geen"
+                        self.error_received.emit(f"OBD: DME kent niet: {missing}")
                 ok = self.poll_cycle(cycle)
             except Exception as error:   # o.a. USB-kabel eruit
                 self._close_port()
